@@ -46,31 +46,6 @@ Set the following fields in module settings:
 - Test mode
 - Debug logging
 
-## Run with Docker
-
-The repository root contains `docker-compose.yml` for a local PrestaShop instance.
-It uses a pinned PrestaShop 9 image with PHP 8.4 to avoid breakage from floating Docker tags and unsupported PHP versions on older PrestaShop releases.
-
-If you run Docker on Apple Silicon or another ARM machine, the compose file forces `linux/amd64` because the selected PrestaShop/MySQL images may not publish ARM manifests.
-
-1. Start containers from the repository root:
-   - `docker compose up -d`
-2. Wait until PrestaShop finishes auto-installation.
-3. Open storefront:
-   - `http://localhost:8080`
-4. Open Back Office:
-   - `http://localhost:8080/admin-dev`
-5. Sign in with:
-   - email: `demo@prestashop.local`
-   - password: `Admin12345`
-
-The module folder is bind-mounted automatically:
-
-- local path: `./presta_plugin`
-- container path: `/var/www/html/modules/presta_plugin`
-
-This means you do not need to upload a ZIP archive for local development.
-
 ## Install the module
 
 1. Open `Modules -> Module Manager` in PrestaShop Back Office.
@@ -96,10 +71,8 @@ This means you do not need to upload a ZIP archive for local development.
 
 After installation, PrestaShop serves the module controllers under the shop domain.
 
-- Webhook URL: `http://localhost:8080/module/presta_plugin/notify`
+- Webhook URL: `/module/presta_plugin/notify`
 - Return URL is generated automatically by the module during payment creation.
-
-For external gateway testing from outside your machine, expose the local PrestaShop URL with a tunnel and set `PS_DOMAIN` in `docker-compose.yml` to that public host before recreating the stack.
 
 ## Notes
 
