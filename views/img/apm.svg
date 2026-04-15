@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 56" width="96" height="56" role="img" aria-label="APM">
+  <rect x="2" y="2" width="92" height="52" rx="8" fill="#14532d"/>
+  <circle cx="24" cy="28" r="10" fill="#86efac"/>
+  <rect x="42" y="18" width="36" height="6" rx="3" fill="#dcfce7"/>
+  <rect x="42" y="30" width="24" height="6" rx="3" fill="#bbf7d0"/>
+</svg>
