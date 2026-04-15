@@ -1,8 +1,5 @@
 # Colibrix Gateway PrestaShop Module
 
-PrestaShop payment module based on the WooCommerce Colibrix Gateway reference in this repository.
-The module is structured around small services instead of a single large module class.
-
 ## Included flows
 
 - Card payment option
