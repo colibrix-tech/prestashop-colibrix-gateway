@@ -1,82 +1,110 @@
-# Colibrix Gateway PrestaShop Module
+# Colibrix Gateway for PrestaShop
+
+Payment module that connects a PrestaShop checkout to the Colibrix hosted card
+and alternative-payment-method flows.
+
+## Compatibility
+
+- PrestaShop 1.7.6.0 through 9.x
+- PHP 7.1 or later, subject to the selected PrestaShop version's own PHP range
+- PHP cURL, JSON, OpenSSL, and SimpleXML extensions
+
+The customer-facing name is **Colibrix Gateway**. To provide an in-place
+upgrade for existing stores, its PrestaShop technical name remains
+**`presta_plugin`**. The installable archive therefore contains one top-level
+`presta_plugin/` directory with `presta_plugin.php` inside it.
 
 ## Included flows
 
-- Card payment option
-- APM payment option
-- Redirect to external Colibrix payment page
-- Webhook signature validation with `X-Signature`
-- Pending order creation before redirect
-- Payment start via signed single-use `POST` request from checkout
-- Order state update on webhook:
-  - `success` / `settlement in progress` -> `PS_OS_PAYMENT`
-  - `failed` -> `PS_OS_ERROR`
-  - `pending` / `new` -> custom "Awaiting Colibrix payment" state
-- Return controller with signed token
-- Module configuration page in Back Office
-- Internal storage of `tracking_id`, gateway `uid`, and sanitized request/response metadata
-- Back Office refund for card payments via `actionProductCancel`
-- Automatic switch to `PS_OS_REFUND` for full refunds via `actionOrderSlipAdd`
+- Card and APM checkout options
+- Redirect to the external Colibrix payment page
+- Pending PrestaShop order creation before redirect
+- Signed, single-use checkout requests and signed return URLs
+- `X-Signature` webhook validation
+- Payment-state updates from asynchronous notifications
+- Sanitized local storage of tracking IDs, payment UIDs, and API metadata
+- Card refunds from PrestaShop Back Office credit slips
+- Full-refund order-state synchronization
 
-## Folder structure
+## Install a release
 
-- `presta_plugin.php` - thin module facade, configuration page, and dependency wiring
-- `classes/ColibrixGatewayApiClient.php` - outbound API requests and signature generation
-- `classes/ColibrixGatewayOrderManager.php` - order state transitions, webhook processing, and refund orchestration
-- `classes/ColibrixGatewayPayloadFactory.php` - request/response normalization and storage sanitization
-- `classes/ColibrixGatewayRepository.php` - storage layer for payment records
-- `classes/ColibrixGatewayTokenManager.php` - signed checkout and return token lifecycle
-- `controllers/front/validation.php` - starts payment and creates pending PrestaShop order
-- `controllers/front/return.php` - validates signed return and redirects to order confirmation
-- `controllers/front/notify.php` - processes gateway webhook
+1. Download the `colibrix-gateway-prestashop` artifact from GitHub Actions and
+   extract `colibrix-gateway-prestashop.zip`.
+2. In Back Office, open **Modules → Module Manager → Upload a module**.
+3. Upload `colibrix-gateway-prestashop.zip`. Existing `presta_plugin` 1.1.1
+   installations are updated in place; new stores then install **Colibrix
+   Gateway Payment**.
+4. Configure the API Base URL, Project ID, API Key, Signature Key, checkout
+   labels, test mode, and debug logging.
+5. Confirm the module is enabled for the shop currencies you accept.
 
-## Configuration
+The webhook controller is available at:
 
-Set the following fields in module settings:
+```text
+/module/presta_plugin/notify
+```
 
-- Card title / description
-- APM title / description
-- API Base URL
-- Project ID
-- API Key
-- Signature Key
-- Test mode
-- Debug logging
+## Build from source
 
-## Install the module
+Composer owns the module's PSR-4 autoloader and must be run before packaging:
 
-1. Open `Modules -> Module Manager` in PrestaShop Back Office.
-2. Search for `Colibrix Gateway Payment` or `presta_plugin`.
-3. Click `Install`.
-4. Open module settings and fill:
-   - `API Base URL`
-   - `Project ID`
-   - `API Key`
-   - `Signature Key`
-   - optional checkout titles/descriptions
-   - `Test mode` if needed
-5. Save settings.
-6. Ensure the module is enabled for the currencies you want to use.
+```bash
+composer validate --strict
+composer install --no-dev --optimize-autoloader
+./bin/build-package.sh
+./tests/test-package.sh
+```
 
-## Upgrade notes
+The resulting installable artifact is
+`build/colibrix-gateway-prestashop.zip`. The builder uses an explicit runtime
+allow-list and excludes `.github/`, `bin/`, `docker/`, `tests/`, and other
+development-only paths.
 
-- Version `1.1.1` includes an upgrade script in `upgrade/install-1.1.1.php`.
-- Existing installations can be updated from Back Office without relying on `Reset`.
-- The upgrade step re-registers the required hooks and creates the storage required for single-use checkout tokens.
+GitHub Actions runs the module contract across PHP 7.1, 7.2, 8.1, and 8.5,
+builds the same ZIP, validates its contents, and uploads it as an artifact. It
+does not publish a GitHub release automatically.
 
-## Webhook and return URLs
+## Runtime structure
 
-After installation, PrestaShop serves the module controllers under the shop domain.
+```text
+presta_plugin.php                Legacy-compatible global PrestaShop facade
+config.xml                       Module Manager metadata
+logo.png                         Module Manager icon
+composer.json                    Package metadata and PSR-4 mapping
+controllers/front/              Legacy-compatible front controllers
+upgrade/                         In-place PrestaShop upgrade hooks
+src/Api/                        Signed Colibrix API transport
+src/Payment/                    Payload and order/refund orchestration
+src/Persistence/                Payment-record storage
+src/Security/                   Checkout and return token handling
+views/img/                       Checkout and brand assets
+views/templates/                Front-office and hook templates
+vendor/                         Generated production Composer autoloader
+```
 
-- Webhook URL: `/module/presta_plugin/notify`
-- Return URL is generated automatically by the module during payment creation.
+Module-owned services use the
+`PrestaShop\Module\ColibrixGateway\` namespace. The main module class and legacy
+front-controller classes remain global because that is how PrestaShop discovers
+them.
 
-## Notes
+## Upgrade compatibility
 
-- The module uses `ps-cart-{cart_id}` as `tracking_id` because the PrestaShop order is created after payment initialization.
-- Webhook requests are authenticated with `X-Signature` before any state transition is applied.
-- Signed storefront error messages are short-lived and cannot be spoofed with arbitrary query parameters.
-- Refund support is implemented only for card payments and uses the `/card/refund` API endpoint.
-- PrestaShop triggers `actionProductCancel` after its own Back Office refund action, so a gateway refund failure is logged but does not roll back the local PrestaShop refund automatically.
-- Full-refund order state changes are finalized from `actionOrderSlipAdd`, after PrestaShop creates the credit slip.
-- Refund amount is calculated proportionally from the refunded product line total; shipping-only refunds and arbitrary manual amount adjustments are not synchronized separately.
+Version 1.2.0 retains the released `presta_plugin` technical identity:
+configuration keys, callback routes, module class, controller prefixes, and
+`colibrix_gateway_*` tables remain unchanged. This lets a store running v1.1.1
+upgrade through the normal Back Office module flow without moving settings or
+payment records.
+
+The release uses Colibrix Gateway in customer-visible names, Composer package
+metadata, CI artifact labels, and the ZIP filename. Those product names do not
+change the technical identifiers PrestaShop uses to discover an update.
+
+## Operational notes
+
+- `tracking_id` uses the stable `ps-cart-{cart_id}` format.
+- Payment and token tables retain the descriptive
+  `colibrix_gateway_*` names.
+- API request and response logs exclude secrets and full customer payloads.
+- Refund synchronization is currently supported only for card payments.
+- A gateway refund failure is logged but cannot roll back a credit slip that
+  PrestaShop has already created.

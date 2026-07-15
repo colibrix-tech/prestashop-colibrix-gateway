@@ -1,0 +1,87 @@
+name: Validate and build module
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - php: "7.1"
+            composer: "v2.2"
+          - php: "7.2"
+            composer: "v2.2"
+          - php: "8.1"
+            composer: "v2"
+          - php: "8.5"
+            composer: "v2"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: simplexml
+          tools: composer:${{ matrix.composer }}
+          coverage: none
+
+      - name: Validate Composer metadata
+        run: composer validate --strict
+
+      - name: Generate Composer autoloader
+        run: composer install --no-interaction --no-progress --prefer-dist --optimize-autoloader
+
+      - name: Run module contract tests
+        run: php tests/run.php
+
+      - name: Lint PHP sources
+        shell: bash
+        run: |
+          while IFS= read -r -d '' file; do
+            php -l "$file" >/dev/null
+          done < <(find . -path './vendor' -prune -o -type f -name '*.php' -print0)
+
+  package:
+    name: Installable ZIP
+    needs: quality
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "7.2"
+          tools: composer:v2.2
+          coverage: none
+
+      - name: Install production autoloader
+        run: composer install --no-dev --no-interaction --no-progress --prefer-dist --optimize-autoloader
+
+      - name: Build and verify installable archive
+        run: bash tests/test-package.sh
+
+      - name: Upload installable module
+        uses: actions/upload-artifact@v7
+        with:
+          name: colibrix-gateway-prestashop
+          path: build/colibrix-gateway-prestashop.zip
+          if-no-files-found: error

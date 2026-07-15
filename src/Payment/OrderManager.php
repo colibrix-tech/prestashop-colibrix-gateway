@@ -1,8 +1,21 @@
 <?php
 
-class ColibrixGatewayOrderManager
+namespace PrestaShop\Module\ColibrixGateway\Payment;
+
+use Configuration;
+use Currency;
+use Db;
+use Order;
+use OrderDetail;
+use OrderHistory;
+use OrderSlip;
+use OrderState;
+use Tools;
+use Validate;
+
+class OrderManager
 {
-    /** @var Presta_Plugin */
+    /** @var \Presta_Plugin */
     private $module;
 
     /** @var array<int, bool> */
@@ -11,7 +24,10 @@ class ColibrixGatewayOrderManager
     /** @var array<int, array<int, int>> */
     private $refundQuantityAccumulator = array();
 
-    public function __construct(Presta_Plugin $module)
+    /** @var array<int, bool> True once the credit-slip path issued a gateway refund for the order in this request. */
+    private $slipRefundedThisRequest = array();
+
+    public function __construct(\Presta_Plugin $module)
     {
         $this->module = $module;
     }
@@ -202,7 +218,7 @@ class ColibrixGatewayOrderManager
 
         $reason = trim((string) $reason);
         if ($reason !== '') {
-            $payload['reason'] = Tools::substr($reason, 0, Presta_Plugin::REFUND_REASON_MAX_LENGTH);
+            $payload['reason'] = Tools::substr($reason, 0, \Presta_Plugin::REFUND_REASON_MAX_LENGTH);
         }
 
         $response = $this->module->getGatewayApiClient()->post($endpoint, $payload);
@@ -249,6 +265,14 @@ class ColibrixGatewayOrderManager
         }
         $action = isset($params['action']) ? (string) $params['action'] : '';
         $reason = isset($params['cancel_reason']) ? (string) $params['cancel_reason'] : '';
+
+        // On PrestaShop 8.x both actionProductCancel and actionOrderSlipAdd fire for a
+        // refund. If the credit-slip path already refunded this order in this request,
+        // skip here so the gateway is never charged twice.
+        if ($order instanceof Order && Validate::isLoadedObject($order)
+            && !empty($this->slipRefundedThisRequest[(int) $order->id])) {
+            return;
+        }
 
         if (!$order instanceof Order || !Validate::isLoadedObject($order) || $orderDetailId <= 0 || $refundQuantity <= 0) {
             return;
@@ -343,33 +367,87 @@ class ColibrixGatewayOrderManager
 
     public function handleOrderSlipAdd(array $params)
     {
+        static $processedSlips = array();
+
         $order = isset($params['order']) ? $params['order'] : null;
         if (!$order instanceof Order || !Validate::isLoadedObject($order)) {
             return;
         }
 
         $orderId = (int) $order->id;
-        $qtyList = isset($params['qtyList']) && is_array($params['qtyList']) ? $params['qtyList'] : array();
 
         if (!$this->shouldProcessGatewayRefund($order)) {
             return;
         }
 
+        // A prior gateway refund in this request already failed — do not proceed.
         if (isset($this->refundGatewayState[$orderId]) && $this->refundGatewayState[$orderId] === false) {
             return;
         }
 
-        if (!$this->isOrderFullyRefundedAfterSlip($order, $qtyList)) {
-            return;
+        // The credit slip is the canonical "money returned" event on every PrestaShop
+        // version (1.7.6 -> 8.x). On 1.7.6 the legacy Back Office fires ONLY this hook
+        // for both partial refunds and cancel-with-credit-slip, so this is where the
+        // gateway /card/refund has to be issued. Skip only if the product-cancel path
+        // already refunded this order in this same request (PrestaShop 8.x fires both).
+        $alreadyRefundedByCancel = isset($this->refundGatewayState[$orderId]) && $this->refundGatewayState[$orderId] === true;
+
+        if (!$alreadyRefundedByCancel) {
+            $slipId = (int) Db::getInstance()->getValue(
+                'SELECT MAX(`id_order_slip`) FROM `' . _DB_PREFIX_ . 'order_slip` WHERE `id_order` = ' . $orderId
+            );
+
+            if ($slipId > 0 && !isset($processedSlips[$slipId])) {
+                $processedSlips[$slipId] = true;
+                $refundAmountMinor = $this->calculateSlipRefundAmountMinor($order, $slipId);
+
+                if ($refundAmountMinor > 0) {
+                    $payment = $this->module->getPaymentRecordByOrderId($orderId);
+                    $refundResponse = $this->createGatewayRefund(is_array($payment) ? $payment : array(), $refundAmountMinor);
+
+                    if (empty($refundResponse['success'])) {
+                        $this->refundGatewayState[$orderId] = false;
+                        $this->module->log('error', 'Gateway refund failed after credit slip creation.', array(
+                            'order_id' => $orderId,
+                            'order_slip_id' => $slipId,
+                            'amount_minor' => $refundAmountMinor,
+                            'message' => isset($refundResponse['message']) ? (string) $refundResponse['message'] : 'Unknown refund error',
+                        ));
+
+                        return;
+                    }
+
+                    $refundBody = isset($refundResponse['body']) && is_array($refundResponse['body']) ? $refundResponse['body'] : array();
+                    $this->refundGatewayState[$orderId] = true;
+                    $this->slipRefundedThisRequest[$orderId] = true;
+
+                    $this->module->log('info', 'Gateway refund requested from PrestaShop Back Office.', array(
+                        'order_id' => $orderId,
+                        'order_slip_id' => $slipId,
+                        'amount_minor' => $refundAmountMinor,
+                        'parent_uid' => is_array($payment) && isset($payment['payment_uid']) ? (string) $payment['payment_uid'] : '',
+                        'refund_uid' => isset($refundBody['uid']) ? (string) $refundBody['uid'] : '',
+                        'refund_status' => !empty($refundBody['status']) ? $this->module->normalizePaymentStatus($refundBody['status']) : 'unknown',
+                    ));
+                } else {
+                    $this->module->log('debug', 'Credit slip carries no refundable amount; gateway refund skipped.', array(
+                        'order_id' => $orderId,
+                        'order_slip_id' => $slipId,
+                    ));
+                }
+            }
         }
 
-        $refundStateId = (int) Configuration::get('PS_OS_REFUND');
-        if ($refundStateId > 0) {
-            $this->changeOrderState($order, $refundStateId);
+        // Flip to the Refunded state only after a gateway refund actually succeeded for this
+        // order (via this slip or the product-cancel path) AND every line is fully refunded.
+        // Never mark an order Refunded without a matching gateway refund.
+        $gatewayRefunded = isset($this->refundGatewayState[$orderId]) && $this->refundGatewayState[$orderId] === true;
+        if ($gatewayRefunded && $this->isOrderFullyRefunded($order)) {
+            $refundStateId = (int) Configuration::get('PS_OS_REFUND');
+            if ($refundStateId > 0) {
+                $this->changeOrderState($order, $refundStateId);
+            }
         }
-
-        unset($this->refundGatewayState[$orderId]);
-        unset($this->refundQuantityAccumulator[$orderId]);
     }
 
     private function resolvePaymentStatusTransition(Order $order, $currentStatus, $incomingStatus)
@@ -461,25 +539,63 @@ class ColibrixGatewayOrderManager
         return (int) round(($lineTotalMinor * $refundQuantity) / $orderedQuantity);
     }
 
-    private function isOrderFullyRefundedAfterSlip(Order $order, array $qtyList)
+    private function calculateSlipRefundAmountMinor(Order $order, $slipId)
     {
+        $slip = new OrderSlip((int) $slipId);
+        if (!Validate::isLoadedObject($slip) || (int) $slip->id_order !== (int) $order->id) {
+            return 0;
+        }
+
+        $currency = new Currency((int) $order->id_currency);
+        if (!Validate::isLoadedObject($currency)) {
+            return 0;
+        }
+
+        // Amount-based refund (Back Office "Partial refund"): the slip carries the totals.
+        $amount = (float) $slip->total_products_tax_incl + (float) $slip->total_shipping_tax_incl;
+
+        // Quantity-based refund (Back Office "Refund products" / cancel): the slip and its
+        // detail rows carry no monetary total on 1.7.6 — only product_quantity_refunded on the
+        // order line is set — so value the slip from its line quantities x the order-line unit price.
+        if ($amount <= 0) {
+            $rows = Db::getInstance()->executeS(
+                'SELECT sd.`product_quantity`, od.`unit_price_tax_incl`
+                FROM `' . _DB_PREFIX_ . 'order_slip_detail` sd
+                INNER JOIN `' . _DB_PREFIX_ . 'order_detail` od ON od.`id_order_detail` = sd.`id_order_detail`
+                WHERE sd.`id_order_slip` = ' . (int) $slipId
+            );
+            if (is_array($rows)) {
+                foreach ($rows as $row) {
+                    $amount += (int) $row['product_quantity'] * (float) $row['unit_price_tax_incl'];
+                }
+            }
+            $amount += (float) $slip->total_shipping_tax_incl;
+        }
+
+        return (int) $this->module->toMinorUnitsAmount($amount, $currency);
+    }
+
+    private function isOrderFullyRefunded(Order $order)
+    {
+        // Read the stored refunded/returned quantities directly. On 1.7.6 OrderSlip::create()
+        // persists product_quantity_refunded BEFORE this hook fires, so the DB already reflects
+        // the current slip — adding the slip's qtyList on top would double-count and flip the
+        // order to Refunded after a partial refund.
         $orderDetails = $order->getOrderDetailList();
         if (!is_array($orderDetails) || $orderDetails === array()) {
             return false;
         }
 
         foreach ($orderDetails as $detail) {
-            $detailId = isset($detail['id_order_detail']) ? (int) $detail['id_order_detail'] : 0;
             $orderedQuantity = isset($detail['product_quantity']) ? (int) $detail['product_quantity'] : 0;
             $refundedQuantity = isset($detail['product_quantity_refunded']) ? (int) $detail['product_quantity_refunded'] : 0;
             $returnedQuantity = isset($detail['product_quantity_return']) ? (int) $detail['product_quantity_return'] : 0;
-            $currentSlipQuantity = ($detailId > 0 && isset($qtyList[$detailId])) ? (int) $qtyList[$detailId] : 0;
 
             if ($orderedQuantity <= 0) {
                 continue;
             }
 
-            if (($refundedQuantity + $returnedQuantity + $currentSlipQuantity) < $orderedQuantity) {
+            if (($refundedQuantity + $returnedQuantity) < $orderedQuantity) {
                 return false;
             }
         }
@@ -515,7 +631,7 @@ class ColibrixGatewayOrderManager
 
     private function getRefundEndpoint($method)
     {
-        if ($method === Presta_Plugin::METHOD_CARD) {
+        if ($method === \Presta_Plugin::METHOD_CARD) {
             return '/card/refund';
         }
 

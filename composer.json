@@ -1,0 +1,26 @@
+{
+  "name": "colibrix/prestashop-colibrix-gateway",
+  "description": "Colibrix Gateway payment module for PrestaShop",
+  "type": "prestashop-module",
+  "license": "MIT",
+  "require": {
+    "php": ">=7.1"
+  },
+  "autoload": {
+    "psr-4": {
+      "PrestaShop\\Module\\ColibrixGateway\\": "src/"
+    }
+  },
+  "config": {
+    "allow-plugins": false,
+    "optimize-autoloader": true,
+    "prepend-autoloader": false,
+    "sort-packages": true
+  },
+  "scripts": {
+    "test": [
+      "@php tests/run.php",
+      "bash tests/test-package.sh"
+    ]
+  }
+}

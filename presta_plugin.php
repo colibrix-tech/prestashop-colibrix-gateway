@@ -7,15 +7,17 @@ if (!defined('_PS_VERSION_')) {
     exit;
 }
 
-require_once __DIR__ . '/classes/ColibrixGatewayApiClient.php';
-require_once __DIR__ . '/classes/ColibrixGatewayOrderManager.php';
-require_once __DIR__ . '/classes/ColibrixGatewayPayloadFactory.php';
-require_once __DIR__ . '/classes/ColibrixGatewayRepository.php';
-require_once __DIR__ . '/classes/ColibrixGatewayTokenManager.php';
+require_once __DIR__ . '/vendor/autoload.php';
+
+use PrestaShop\Module\ColibrixGateway\Api\ApiClient;
+use PrestaShop\Module\ColibrixGateway\Payment\OrderManager;
+use PrestaShop\Module\ColibrixGateway\Payment\PayloadFactory;
+use PrestaShop\Module\ColibrixGateway\Persistence\PaymentRepository;
+use PrestaShop\Module\ColibrixGateway\Security\TokenManager;
 
 class Presta_Plugin extends PaymentModule
 {
-    const VERSION = '1.1.1';
+    const VERSION = '1.2.0';
 
     const METHOD_CARD = 'card';
     const METHOD_APM = 'apm';
@@ -41,20 +43,21 @@ class Presta_Plugin extends PaymentModule
     const CONFIG_TEST_MODE = 'PRESTA_PLUGIN_TEST_MODE';
     const CONFIG_DEBUG_MODE = 'PRESTA_PLUGIN_DEBUG_MODE';
     const CONFIG_OS_PENDING = 'PRESTA_PLUGIN_OS_PENDING';
+    const CONFIG_NOTIFY_BASE_URL = 'PRESTA_PLUGIN_NOTIFY_BASE_URL';
 
-    /** @var ColibrixGatewayApiClient|null */
+    /** @var ApiClient|null */
     private $apiClient;
 
-    /** @var ColibrixGatewayOrderManager|null */
+    /** @var OrderManager|null */
     private $orderManager;
 
-    /** @var ColibrixGatewayPayloadFactory|null */
+    /** @var PayloadFactory|null */
     private $payloadFactory;
 
-    /** @var ColibrixGatewayRepository|null */
+    /** @var PaymentRepository|null */
     private $repository;
 
-    /** @var ColibrixGatewayTokenManager|null */
+    /** @var TokenManager|null */
     private $tokenManager;
 
     public function __construct()
@@ -69,7 +72,7 @@ class Presta_Plugin extends PaymentModule
         $this->currencies = true;
         $this->currencies_mode = 'checkbox';
         $this->ps_versions_compliancy = array(
-            'min' => '8.0.0',
+            'min' => '1.7.6.0',
             'max' => _PS_VERSION_,
         );
 
@@ -258,7 +261,19 @@ class Presta_Plugin extends PaymentModule
 
     public function getNotifyUrl()
     {
-        return $this->context->link->getModuleLink($this->name, 'notify', array(), true);
+        $url = $this->context->link->getModuleLink($this->name, 'notify', array(), true);
+
+        // The gateway calls this URL server-to-server. When the shop's public host
+        // is not reachable from the gateway (e.g. a local "localhost:PORT" dev host),
+        // an optional override rewrites only the scheme+host so the webhook is
+        // reachable inside the network; browser-facing return URLs are left intact.
+        // Empty by default, so it is inert for a normal merchant install.
+        $override = trim((string) Configuration::get(self::CONFIG_NOTIFY_BASE_URL));
+        if ($override !== '') {
+            $url = preg_replace('#^https?://[^/]+#', rtrim($override, '/'), $url);
+        }
+
+        return $url;
     }
 
     public function buildModuleLink($controller, array $params = array(), $ssl = true)
@@ -492,13 +507,13 @@ class Presta_Plugin extends PaymentModule
     public function getGatewayApiClient()
     {
         if ($this->apiClient === null) {
-            $this->apiClient = new ColibrixGatewayApiClient(
+            $this->apiClient = new ApiClient(
                 $this->getApiBaseUrl(),
                 $this->getApiKey(),
                 $this->getSignatureKey(),
                 $this->isDebugMode(),
                 array($this, 'log'),
-                'ColibrixGatewayPrestaPlugin/' . self::VERSION
+                'ColibrixGatewayPrestaShop/' . self::VERSION
             );
         }
 
@@ -882,7 +897,7 @@ class Presta_Plugin extends PaymentModule
     protected function getRepository()
     {
         if ($this->repository === null) {
-            $this->repository = new ColibrixGatewayRepository(self::TABLE_PAYMENT);
+            $this->repository = new PaymentRepository(self::TABLE_PAYMENT);
         }
 
         return $this->repository;
@@ -891,7 +906,7 @@ class Presta_Plugin extends PaymentModule
     protected function getOrderManager()
     {
         if ($this->orderManager === null) {
-            $this->orderManager = new ColibrixGatewayOrderManager($this);
+            $this->orderManager = new OrderManager($this);
         }
 
         return $this->orderManager;
@@ -900,7 +915,7 @@ class Presta_Plugin extends PaymentModule
     protected function getPayloadFactory()
     {
         if ($this->payloadFactory === null) {
-            $this->payloadFactory = new ColibrixGatewayPayloadFactory($this);
+            $this->payloadFactory = new PayloadFactory($this);
         }
 
         return $this->payloadFactory;
@@ -909,7 +924,7 @@ class Presta_Plugin extends PaymentModule
     protected function getTokenManager()
     {
         if ($this->tokenManager === null) {
-            $this->tokenManager = new ColibrixGatewayTokenManager($this);
+            $this->tokenManager = new TokenManager($this);
         }
 
         return $this->tokenManager;

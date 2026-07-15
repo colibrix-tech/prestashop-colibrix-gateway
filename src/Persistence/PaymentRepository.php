@@ -1,6 +1,11 @@
 <?php
 
-class ColibrixGatewayRepository
+namespace PrestaShop\Module\ColibrixGateway\Persistence;
+
+use Db;
+use Tools;
+
+class PaymentRepository
 {
     private $table;
 

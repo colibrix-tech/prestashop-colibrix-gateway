@@ -1,6 +1,8 @@
 <?php
 
-class ColibrixGatewayApiClient
+namespace PrestaShop\Module\ColibrixGateway\Api;
+
+class ApiClient
 {
     const CONNECT_TIMEOUT = 10;
     const REQUEST_TIMEOUT = 30;
@@ -12,7 +14,7 @@ class ColibrixGatewayApiClient
     private $logger;
     private $userAgent;
 
-    public function __construct($baseUrl, $apiKey, $signatureKey, $debugMode = false, $logger = null, $userAgent = 'ColibrixGatewayPrestaPlugin')
+    public function __construct($baseUrl, $apiKey, $signatureKey, $debugMode = false, $logger = null, $userAgent = 'ColibrixGatewayPrestaShop')
     {
         $this->baseUrl = rtrim((string) $baseUrl, '/');
         $this->apiKey = (string) $apiKey;
@@ -153,13 +155,13 @@ class ColibrixGatewayApiClient
     private function maskSecret($value)
     {
         $value = (string) $value;
-        $length = Tools::strlen($value);
+        $length = \Tools::strlen($value);
 
         if ($length <= 8) {
             return str_repeat('*', $length);
         }
 
-        return Tools::substr($value, 0, 4) . str_repeat('*', $length - 8) . Tools::substr($value, -4);
+        return \Tools::substr($value, 0, 4) . str_repeat('*', $length - 8) . \Tools::substr($value, -4);
     }
 
     private function log($level, $message, array $context = array())

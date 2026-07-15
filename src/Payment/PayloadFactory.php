@@ -1,11 +1,22 @@
 <?php
 
-class ColibrixGatewayPayloadFactory
+namespace PrestaShop\Module\ColibrixGateway\Payment;
+
+use Address;
+use Cart;
+use Country;
+use Currency;
+use Customer;
+use State;
+use Tools;
+use Validate;
+
+class PayloadFactory
 {
-    /** @var Presta_Plugin */
+    /** @var \Presta_Plugin */
     private $module;
 
-    public function __construct(Presta_Plugin $module)
+    public function __construct(\Presta_Plugin $module)
     {
         $this->module = $module;
     }
@@ -32,7 +43,7 @@ class ColibrixGatewayPayloadFactory
             'phone' => (string) ($invoiceAddress->phone_mobile ?: $invoiceAddress->phone),
         );
 
-        if ($method === Presta_Plugin::METHOD_CARD) {
+        if ($method === \Presta_Plugin::METHOD_CARD) {
             return $this->filterEmpty(array(
                 'project_id' => $this->module->getProjectId(),
                 'transaction_type' => 'payment',
@@ -76,7 +87,7 @@ class ColibrixGatewayPayloadFactory
 
     public function normalizeGatewayResponse(array $body, $method)
     {
-        if ($method === Presta_Plugin::METHOD_CARD) {
+        if ($method === \Presta_Plugin::METHOD_CARD) {
             return array(
                 'redirect_url' => isset($body['redirect_url']) ? (string) $body['redirect_url'] : '',
                 'uid' => isset($body['uid']) ? (string) $body['uid'] : '',

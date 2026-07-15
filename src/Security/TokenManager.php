@@ -1,18 +1,22 @@
 <?php
 
-class ColibrixGatewayTokenManager
+namespace PrestaShop\Module\ColibrixGateway\Security;
+
+use Db;
+
+class TokenManager
 {
-    /** @var Presta_Plugin */
+    /** @var \Presta_Plugin */
     private $module;
 
-    public function __construct(Presta_Plugin $module)
+    public function __construct(\Presta_Plugin $module)
     {
         $this->module = $module;
     }
 
     public function buildReturnUrl($cartId, $secureKey, $method, $result)
     {
-        $expires = time() + Presta_Plugin::RETURN_TOKEN_TTL;
+        $expires = time() + \Presta_Plugin::RETURN_TOKEN_TTL;
 
         return $this->module->buildModuleLink('return', array(
             'cart_id' => (int) $cartId,
@@ -35,7 +39,7 @@ class ColibrixGatewayTokenManager
 
     public function buildCheckoutRequestData($cartId, $secureKey, $method)
     {
-        $expires = time() + Presta_Plugin::CHECKOUT_TOKEN_TTL;
+        $expires = time() + \Presta_Plugin::CHECKOUT_TOKEN_TTL;
         $nonce = $this->generateNonce();
         $token = $this->generateSignedToken('checkout', array(
             (int) $cartId,
@@ -69,7 +73,7 @@ class ColibrixGatewayTokenManager
     public function buildSignedErrorMessageParams($message)
     {
         $message = base64_encode((string) $message);
-        $expires = time() + Presta_Plugin::ERROR_MESSAGE_TOKEN_TTL;
+        $expires = time() + \Presta_Plugin::ERROR_MESSAGE_TOKEN_TTL;
 
         return array(
             'message' => $message,
@@ -155,7 +159,7 @@ class ColibrixGatewayTokenManager
     {
         $now = date('Y-m-d H:i:s');
 
-        return Db::getInstance()->insert(Presta_Plugin::TABLE_TOKEN, array(
+        return Db::getInstance()->insert(\Presta_Plugin::TABLE_TOKEN, array(
             'purpose' => pSQL((string) $purpose),
             'token_hash' => pSQL(hash('sha256', (string) $token)),
             'cart_id' => (int) $cartId,
@@ -166,7 +170,7 @@ class ColibrixGatewayTokenManager
 
     private function consumeSingleUseToken($purpose, $token)
     {
-        $sql = 'UPDATE `' . _DB_PREFIX_ . bqSQL(Presta_Plugin::TABLE_TOKEN) . '`
+        $sql = 'UPDATE `' . _DB_PREFIX_ . bqSQL(\Presta_Plugin::TABLE_TOKEN) . '`
             SET `consumed_at` = "' . pSQL(date('Y-m-d H:i:s')) . '"
             WHERE `purpose` = "' . pSQL((string) $purpose) . '"
               AND `token_hash` = "' . pSQL(hash('sha256', (string) $token)) . '"
