@@ -28,12 +28,11 @@ upgrade for existing stores, its PrestaShop technical name remains
 
 ## Install a release
 
-1. Download the `colibrix-gateway-prestashop` artifact from GitHub Actions and
-   extract `colibrix-gateway-prestashop.zip`.
+1. Download `colibrix-gateway-prestashop-<version>.zip` from the matching
+   [GitHub release](https://github.com/colibrix-tech/prestashop-colibrix-gateway/releases).
 2. In Back Office, open **Modules → Module Manager → Upload a module**.
-3. Upload `colibrix-gateway-prestashop.zip`. Existing `presta_plugin` 1.1.1
-   installations are updated in place; new stores then install **Colibrix
-   Gateway Payment**.
+3. Upload the ZIP. Existing `presta_plugin` 1.1.1 installations are updated in
+   place; new stores then install **Colibrix Gateway Payment**.
 4. Configure the API Base URL, Project ID, API Key, Signature Key, checkout
    labels, test mode, and debug logging.
 5. Confirm the module is enabled for the shop currencies you accept.
@@ -61,8 +60,28 @@ allow-list and excludes `.github/`, `bin/`, `docker/`, `tests/`, and other
 development-only paths.
 
 GitHub Actions runs the module contract across PHP 7.1, 7.2, 8.1, and 8.5,
-builds the same ZIP, validates its contents, and uploads it as an artifact. It
-does not publish a GitHub release automatically.
+builds the same ZIP, validates its contents, and uploads it as a workflow
+artifact on every push and pull request.
+
+## Publish a release
+
+1. Bump the version everywhere it is pinned: `VERSION` in `presta_plugin.php`,
+   `config.xml`, the checks in `tests/run.php` and `tests/test-package.sh`, and
+   add the matching `upgrade/install-<version>.php` script.
+2. Merge to `main`, then push a tag named `v<version>`:
+
+   ```bash
+   git tag v1.3.0 && git push origin v1.3.0
+   ```
+
+The tag push runs the same validation and packaging, then the `release` job
+creates the GitHub release with generated notes (or reuses one already created
+for that tag in the GitHub UI) and attaches
+`colibrix-gateway-prestashop-<version>.zip`. The job fails if the tag does not
+match the version inside the packaged `config.xml`.
+
+To attach a ZIP to an existing release, run the workflow manually from the
+Actions tab with `release_tag` set to that tag (for example `v1.2.0`).
 
 ## Runtime structure
 

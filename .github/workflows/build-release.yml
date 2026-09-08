@@ -1,4 +1,4 @@
-name: Validate and build module
+name: Validate, build and release module
 
 on:
   push:
@@ -8,6 +8,13 @@ on:
       - "v*"
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: >-
+          Existing tag (for example v1.2.0) to build from and attach the ZIP to
+          its GitHub release. Leave empty to only validate the selected branch.
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -32,6 +39,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.release_tag }}
 
       - name: Set up PHP
         uses: shivammathur/setup-php@v2
@@ -65,6 +74,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.release_tag }}
 
       - name: Set up PHP
         uses: shivammathur/setup-php@v2
@@ -85,3 +96,60 @@ jobs:
           name: colibrix-gateway-prestashop
           path: build/colibrix-gateway-prestashop.zip
           if-no-files-found: error
+
+  release:
+    name: GitHub release
+    needs: package
+    if: >-
+      (github.event_name == 'push' && github.ref_type == 'tag')
+      || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.release_tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+
+    steps:
+      - name: Download installable module
+        uses: actions/download-artifact@v7
+        with:
+          name: colibrix-gateway-prestashop
+          path: dist
+
+      - name: Check that the tag matches the module version
+        shell: bash
+        run: |
+          zip="dist/colibrix-gateway-prestashop.zip"
+          version="$(unzip -p "${zip}" presta_plugin/config.xml \
+            | sed -n 's|.*<version><!\[CDATA\[\([^]]*\)\]\]></version>.*|\1|p')"
+
+          if [[ -z "${version}" ]]; then
+            printf 'Could not read the module version from config.xml inside %s\n' "${zip}" >&2
+            exit 1
+          fi
+
+          if [[ "v${version}" != "${TAG}" ]]; then
+            printf 'Tag %s does not match module version %s in config.xml\n' "${TAG}" "${version}" >&2
+            exit 1
+          fi
+
+          asset="dist/colibrix-gateway-prestashop-${version}.zip"
+          mv "${zip}" "${asset}"
+          printf 'VERSION=%s\nASSET=%s\n' "${version}" "${asset}" >> "${GITHUB_ENV}"
+
+      - name: Create the release if it does not exist yet
+        shell: bash
+        run: |
+          if gh release view "${TAG}" --json tagName >/dev/null 2>&1; then
+            printf 'Release %s already exists, attaching the ZIP to it\n' "${TAG}"
+          else
+            gh release create "${TAG}" \
+              --verify-tag \
+              --title "Release ${VERSION}" \
+              --generate-notes
+          fi
+
+      - name: Attach the ZIP to the release
+        run: gh release upload "${TAG}" "${ASSET}" --clobber
