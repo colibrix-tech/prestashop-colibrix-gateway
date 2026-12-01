@@ -28,7 +28,7 @@ class TokenManager
                 (string) $secureKey,
                 (string) $method,
                 (int) $expires,
-            )),
+            ), $method),
         ), true);
     }
 
@@ -47,7 +47,7 @@ class TokenManager
             (string) $method,
             (int) $expires,
             (string) $nonce,
-        ));
+        ), $method);
 
         if (!$this->storeSingleUseToken('checkout', $token, $expires, $cartId)) {
             return array();
@@ -70,45 +70,48 @@ class TokenManager
         return $this->consumeSingleUseToken('checkout', $token);
     }
 
-    public function buildSignedErrorMessageParams($message)
+    public function buildSignedErrorMessageParams($message, $method)
     {
         $message = base64_encode((string) $message);
         $expires = time() + \Presta_Plugin::ERROR_MESSAGE_TOKEN_TTL;
 
         return array(
+            'method' => (string) $method,
             'message' => $message,
             'message_expires' => (int) $expires,
             'message_token' => $this->generateSignedToken('error_message', array(
+                (string) $method,
                 (string) $message,
                 (int) $expires,
-            )),
+            ), $method),
         );
     }
 
-    public function isValidSignedErrorMessage($message, $expires, $token)
+    public function isValidSignedErrorMessage($message, $expires, $token, $method)
     {
         if (empty($message) || empty($token) || (int) $expires < time()) {
             return false;
         }
 
-        return hash_equals(
-            $this->generateSignedToken('error_message', array(
-                (string) $message,
-                (int) $expires,
-            )),
-            (string) $token
-        );
+        $expected = $this->generateSignedToken('error_message', array(
+            (string) $method,
+            (string) $message,
+            (int) $expires,
+        ), $method);
+
+        return $expected !== '' && hash_equals($expected, (string) $token);
     }
 
-    public function generateSignedToken($purpose, array $parts)
+    public function generateSignedToken($purpose, array $parts, $method)
     {
+        $signatureKey = $this->module->getMethodCredentials($method)['signature_key'];
+        if ($signatureKey === '') {
+            return '';
+        }
+
         array_unshift($parts, (string) $purpose);
 
-        return hash_hmac(
-            'sha256',
-            implode('|', array_map('strval', $parts)),
-            $this->module->getSignatureKey()
-        );
+        return hash_hmac('sha256', implode('|', array_map('strval', $parts)), $signatureKey);
     }
 
     private function isValidTokenRequest($purpose, $cartId, $secureKey, $method, $expires, $token)
@@ -123,7 +126,7 @@ class TokenManager
                 (string) $secureKey,
                 (string) $method,
                 (int) $expires,
-            )),
+            ), $method),
             (string) $token
         );
     }
@@ -145,7 +148,7 @@ class TokenManager
                 (string) $method,
                 (int) $expires,
                 (string) $nonce,
-            )),
+            ), $method),
             (string) $token
         );
     }

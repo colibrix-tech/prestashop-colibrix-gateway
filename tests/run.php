@@ -39,7 +39,7 @@ $check(class_exists('Presta_Plugin', false), 'The main module class must remain 
 if (class_exists('Presta_Plugin', false)) {
     $module = new Presta_Plugin();
     $check($module->name === 'presta_plugin', 'The module technical name must remain presta_plugin.');
-    $check($module->version === '1.2.0', 'The compatible module version must be 1.2.0.');
+    $check($module->version === '1.3.0', 'The compatible module version must be 1.3.0.');
     $check($module->controllers === array('validation', 'return', 'notify'), 'All three front controllers must be declared.');
     $check($module->ps_versions_compliancy['min'] === '1.7.6.0', 'The PrestaShop compatibility floor must remain 1.7.6.0.');
 }
@@ -94,7 +94,7 @@ if (is_file($configFile)) {
 
     if ($config !== false) {
         $check((string) $config->name === 'presta_plugin', 'config.xml must retain the presta_plugin technical name.');
-        $check((string) $config->version === '1.2.0', 'config.xml must match the main module version.');
+        $check((string) $config->version === '1.3.0', 'config.xml must match the main module version.');
     }
 }
 

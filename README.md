@@ -33,8 +33,10 @@ upgrade for existing stores, its PrestaShop technical name remains
 2. In Back Office, open **Modules → Module Manager → Upload a module**.
 3. Upload the ZIP. Existing `presta_plugin` 1.1.1 installations are updated in
    place; new stores then install **Colibrix Gateway Payment**.
-4. Configure the API Base URL, Project ID, API Key, Signature Key, checkout
-   labels, test mode, and debug logging.
+4. Configure the API Base URL, test mode and debug logging. In the **Card** and
+   **APM** sections, configure the checkout labels and the Project ID, API Key
+   and Signature Key of each payment method. A payment method is shown at
+   checkout only when its three values are set.
 5. Confirm the module is enabled for the shop currencies you accept.
 
 The webhook controller is available at:
@@ -117,6 +119,12 @@ payment records.
 The release uses Colibrix Gateway in customer-visible names, Composer package
 metadata, CI artifact labels, and the ZIP filename. Those product names do not
 change the technical identifiers PrestaShop uses to discover an update.
+
+Version 1.3.0: APM has its own Project ID, API Key and Signature Key. They
+are empty after the update, and APM is not shown at checkout until you enter
+them. The Card method keeps the values that were saved before the update. A
+callback for an APM order created before the update fails when the APM
+credentials are empty.
 
 ## Operational notes
 

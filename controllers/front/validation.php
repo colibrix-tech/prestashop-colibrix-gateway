@@ -20,7 +20,7 @@ class Presta_PluginValidationModuleFrontController extends ModuleFrontController
         $currency = $this->context->currency;
 
         if (!Validate::isLoadedObject($customer) || !Validate::isLoadedObject($currency)) {
-            $this->redirectToError($this->module->l('Invalid customer or currency context.', 'validation'));
+            $this->redirectToError($method, $this->module->l('Invalid customer or currency context.', 'validation'));
         }
 
         if (!$this->module->isValidCheckoutRequest((int) $cart->id, (string) $customer->secure_key, $method, $expires, $token, $nonce)) {
@@ -49,7 +49,7 @@ class Presta_PluginValidationModuleFrontController extends ModuleFrontController
                 'message' => isset($apiResponse['message']) ? $apiResponse['message'] : 'Unknown error',
             ));
 
-            $this->redirectToError($this->module->l('Unable to initialize payment.', 'validation'));
+            $this->redirectToError($method, $this->module->l('Unable to initialize payment.', 'validation'));
         }
 
         $gatewayData = $this->module->normalizeGatewayResponse(
@@ -64,7 +64,7 @@ class Presta_PluginValidationModuleFrontController extends ModuleFrontController
                 'message' => isset($gatewayData['message']) ? (string) $gatewayData['message'] : '',
             ));
 
-            $this->redirectToError($this->module->l('Unable to continue to the payment page.', 'validation'));
+            $this->redirectToError($method, $this->module->l('Unable to continue to the payment page.', 'validation'));
         }
 
         $pendingState = (int) $this->module->getPendingOrderStateId();
@@ -86,7 +86,7 @@ class Presta_PluginValidationModuleFrontController extends ModuleFrontController
 
         $orderId = (int) $this->module->currentOrder;
         if ($orderId <= 0) {
-            $this->redirectToError($this->module->l('PrestaShop order was not created.', 'validation'));
+            $this->redirectToError($method, $this->module->l('PrestaShop order was not created.', 'validation'));
         }
 
         $this->module->savePaymentRecord(array(
@@ -122,11 +122,11 @@ class Presta_PluginValidationModuleFrontController extends ModuleFrontController
 
     private function isMethodAvailable($method)
     {
-        if (!$this->module->active || !$this->module->hasRequiredConfiguration()) {
+        if (!$this->module->active || !in_array($method, array(Presta_Plugin::METHOD_CARD, Presta_Plugin::METHOD_APM), true)) {
             return false;
         }
 
-        if (!in_array($method, array(Presta_Plugin::METHOD_CARD, Presta_Plugin::METHOD_APM), true)) {
+        if (!$this->module->hasMethodCredentials($method)) {
             return false;
         }
 
@@ -153,12 +153,13 @@ class Presta_PluginValidationModuleFrontController extends ModuleFrontController
         Tools::redirect($this->context->link->getPageLink('order', true, null, array('step' => 3)));
     }
 
-    private function redirectToError($message)
+    private function redirectToError($method, $message)
     {
-        $signedMessage = $this->module->buildSignedErrorMessageParams($message);
+        $signedMessage = $this->module->buildSignedErrorMessageParams($message, $method);
 
         Tools::redirect($this->context->link->getModuleLink($this->module->name, 'return', array(
             'result' => 'failed',
+            'method' => (string) $signedMessage['method'],
             'message' => (string) $signedMessage['message'],
             'message_expires' => (int) $signedMessage['message_expires'],
             'message_token' => (string) $signedMessage['message_token'],

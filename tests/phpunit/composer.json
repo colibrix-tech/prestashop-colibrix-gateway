@@ -1,0 +1,12 @@
+{
+    "name": "colibrix/prestashop-colibrix-gateway-phpunit",
+    "description": "PHPUnit for the module unit tests.",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "phpunit/phpunit": "^9.6"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

@@ -18,6 +18,10 @@
     "sort-packages": true
   },
   "scripts": {
+    "test:unit": [
+      "@composer --working-dir=tests/phpunit install --no-interaction --no-progress --quiet",
+      "tests/phpunit/vendor/bin/phpunit"
+    ],
     "test": [
       "@php tests/run.php",
       "bash tests/test-package.sh"

@@ -30,6 +30,7 @@ class PayloadFactory
 
         $amount = $this->module->toMinorUnitsAmount((float) $cart->getOrderTotal(true, Cart::BOTH), $currency);
         $language = $this->module->getCurrentLanguageIsoCode();
+        $credentials = $this->module->getMethodCredentials($method);
 
         $customerPayload = array(
             'email' => (string) $customer->email,
@@ -45,7 +46,7 @@ class PayloadFactory
 
         if ($method === \Presta_Plugin::METHOD_CARD) {
             return $this->filterEmpty(array(
-                'project_id' => $this->module->getProjectId(),
+                'project_id' => $credentials['project_id'],
                 'transaction_type' => 'payment',
                 'test' => $this->module->isTestMode(),
                 'notification_url' => $this->module->getNotifyUrl(),
@@ -69,7 +70,7 @@ class PayloadFactory
         }
 
         return $this->filterEmpty(array(
-            'project_id' => $this->module->getProjectId(),
+            'project_id' => $credentials['project_id'],
             'transaction_type' => 'payment',
             'test' => $this->module->isTestMode(),
             'notification_url' => $this->module->getNotifyUrl(),

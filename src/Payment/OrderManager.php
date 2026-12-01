@@ -125,6 +125,65 @@ class OrderManager
         return null;
     }
 
+    public function handleWebhook($rawBody, $signature)
+    {
+        if (!is_string($rawBody) || $rawBody === '') {
+            return array(400, '');
+        }
+
+        if ($signature === '') {
+            $this->module->log('error', 'Webhook signature verification failed (missing header).');
+
+            return array(403, '');
+        }
+
+        $payload = json_decode($rawBody, true);
+        if (!is_array($payload)) {
+            return array(400, '');
+        }
+
+        $normalized = $this->module->normalizeWebhookPayload($payload);
+        $order = $this->module->findOrderForWebhook($normalized);
+        $existing = $order ? $this->module->getPaymentRecordByOrderId((int) $order->id) : false;
+        $method = is_array($existing) && isset($existing['payment_method']) ? (string) $existing['payment_method'] : '';
+
+        if (!$order || $method === '') {
+            $this->module->log('debug', 'Webhook order not found.', $normalized);
+
+            return array(200, 'ok');
+        }
+
+        $signatureKey = $this->module->getMethodCredentials($method)['signature_key'];
+        if ($signatureKey === '' || !hash_equals(hash('sha256', $rawBody . $signatureKey), $signature)) {
+            $this->module->log('error', 'Webhook signature verification failed.', array(
+                'order_id' => (int) $order->id,
+                'method' => $method,
+            ));
+
+            return array(403, '');
+        }
+
+        $effectiveStatus = $this->module->applyPaymentStatus($order, array(
+            'status' => $normalized['status'],
+            'uid' => $normalized['uid'],
+        ));
+
+        $this->module->savePaymentRecord(array(
+            'order_id' => (int) $order->id,
+            'cart_id' => (int) $order->id_cart,
+            'payment_method' => $method,
+            'tracking_id' => $normalized['tracking_id'] !== '' ? $normalized['tracking_id'] : (isset($existing['tracking_id']) ? $existing['tracking_id'] : ''),
+            'payment_uid' => $normalized['uid'] !== '' ? $normalized['uid'] : (isset($existing['payment_uid']) ? $existing['payment_uid'] : ''),
+            'status' => $effectiveStatus !== '' ? $effectiveStatus : (isset($existing['status']) ? $existing['status'] : ''),
+            'redirect_url' => isset($existing['redirect_url']) ? $existing['redirect_url'] : '',
+            'payload_json' => isset($existing['payload_json']) ? $existing['payload_json'] : '',
+            'response_json' => $this->module->encodeStorageJson($this->module->sanitizeWebhookPayloadForStorage($payload)),
+            'created_at' => isset($existing['created_at']) ? $existing['created_at'] : null,
+        ));
+
+        return array(200, 'ok');
+    }
+
     public function applyPaymentStatus(Order $order, array $data)
     {
         $status = $this->module->normalizePaymentStatus(isset($data['status']) ? $data['status'] : '');
@@ -211,7 +270,7 @@ class OrderManager
         }
 
         $payload = array(
-            'project_id' => $this->module->getProjectId(),
+            'project_id' => $this->module->getMethodCredentials($method)['project_id'],
             'parent_uid' => $parentUid,
             'amount' => $amountMinor,
         );
@@ -221,7 +280,7 @@ class OrderManager
             $payload['reason'] = Tools::substr($reason, 0, \Presta_Plugin::REFUND_REASON_MAX_LENGTH);
         }
 
-        $response = $this->module->getGatewayApiClient()->post($endpoint, $payload);
+        $response = $this->module->getGatewayApiClient($method)->post($endpoint, $payload);
         if (empty($response['success'])) {
             return $response;
         }
@@ -501,7 +560,7 @@ class OrderManager
 
     private function shouldProcessGatewayRefund(Order $order)
     {
-        if (!$this->module->isModuleActive() || !$this->module->hasRequiredConfiguration()) {
+        if (!$this->module->isModuleActive()) {
             return false;
         }
 
@@ -514,7 +573,9 @@ class OrderManager
             return false;
         }
 
-        return $this->getRefundEndpoint((string) $payment['payment_method']) !== '';
+        $method = (string) $payment['payment_method'];
+
+        return $this->getRefundEndpoint($method) !== '' && $this->module->hasMethodCredentials($method);
     }
 
     private function calculateRefundAmountMinor(Order $order, OrderDetail $orderDetail, $refundQuantity)

@@ -12,8 +12,9 @@ class Presta_PluginReturnModuleFrontController extends ModuleFrontController
         if ($encodedMessage !== '') {
             $messageExpires = (int) Tools::getValue('message_expires');
             $messageToken = (string) Tools::getValue('message_token');
+            $messageMethod = (string) Tools::getValue('method');
 
-            if ($this->module->isValidSignedErrorMessage($encodedMessage, $messageExpires, $messageToken)) {
+            if ($this->module->isValidSignedErrorMessage($encodedMessage, $messageExpires, $messageToken, $messageMethod)) {
                 $decodedMessage = base64_decode($encodedMessage, true);
                 $this->renderMessage(is_string($decodedMessage) ? $decodedMessage : $this->module->buildReturnErrorMessage('failed'), true);
             } else {

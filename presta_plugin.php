@@ -17,7 +17,7 @@ use PrestaShop\Module\ColibrixGateway\Security\TokenManager;
 
 class Presta_Plugin extends PaymentModule
 {
-    const VERSION = '1.2.0';
+    const VERSION = '1.3.0';
 
     const METHOD_CARD = 'card';
     const METHOD_APM = 'apm';
@@ -40,13 +40,29 @@ class Presta_Plugin extends PaymentModule
     const CONFIG_PROJECT_ID = 'PRESTA_PLUGIN_PROJECT_ID';
     const CONFIG_API_KEY = 'PRESTA_PLUGIN_API_KEY';
     const CONFIG_SIGNATURE_KEY = 'PRESTA_PLUGIN_SIGNATURE_KEY';
+    const CONFIG_APM_PROJECT_ID = 'PRESTA_PLUGIN_APM_PROJECT_ID';
+    const CONFIG_APM_API_KEY = 'PRESTA_PLUGIN_APM_API_KEY';
+    const CONFIG_APM_SIGNATURE_KEY = 'PRESTA_PLUGIN_APM_SIGNATURE_KEY';
     const CONFIG_TEST_MODE = 'PRESTA_PLUGIN_TEST_MODE';
     const CONFIG_DEBUG_MODE = 'PRESTA_PLUGIN_DEBUG_MODE';
     const CONFIG_OS_PENDING = 'PRESTA_PLUGIN_OS_PENDING';
     const CONFIG_NOTIFY_BASE_URL = 'PRESTA_PLUGIN_NOTIFY_BASE_URL';
+    const SECRET_MASK = '******';
+    const CREDENTIAL_KEYS = array(
+        self::METHOD_CARD => array(self::CONFIG_PROJECT_ID, self::CONFIG_API_KEY, self::CONFIG_SIGNATURE_KEY),
+        self::METHOD_APM => array(self::CONFIG_APM_PROJECT_ID, self::CONFIG_APM_API_KEY, self::CONFIG_APM_SIGNATURE_KEY),
+    );
+    const METHOD_SETTING_KEYS = array(
+        self::METHOD_CARD => array(self::CONFIG_CARD_ENABLED, self::CONFIG_CARD_TITLE, self::CONFIG_CARD_DESCRIPTION),
+        self::METHOD_APM => array(self::CONFIG_APM_ENABLED, self::CONFIG_APM_TITLE, self::CONFIG_APM_DESCRIPTION),
+    );
+    const METHOD_LABELS = array(
+        self::METHOD_CARD => 'Card',
+        self::METHOD_APM => 'APM',
+    );
 
-    /** @var ApiClient|null */
-    private $apiClient;
+    /** @var ApiClient[] */
+    private $apiClients = array();
 
     /** @var OrderManager|null */
     private $orderManager;
@@ -109,6 +125,14 @@ class Presta_Plugin extends PaymentModule
 
             if (empty($errors)) {
                 $output .= $this->displayConfirmation($this->l('Settings updated.'));
+                foreach (self::METHOD_LABELS as $method => $label) {
+                    if ($this->isMethodEnabled($method) && !$this->hasMethodCredentials($method)) {
+                        $output .= $this->displayWarning(sprintf(
+                            $this->l('%s is enabled, but its Project ID, API Key or Signature Key is empty. The method is not shown at checkout.'),
+                            $label
+                        ));
+                    }
+                }
             } else {
                 foreach ($errors as $error) {
                     $output .= $this->displayError($error);
@@ -136,7 +160,7 @@ class Presta_Plugin extends PaymentModule
 
     public function hookPaymentOptions($params)
     {
-        if (!$this->active || !$this->hasRequiredConfiguration()) {
+        if (!$this->active) {
             return array();
         }
 
@@ -150,15 +174,12 @@ class Presta_Plugin extends PaymentModule
 
         $options = array();
 
-        if ($this->isMethodEnabled(self::METHOD_CARD)) {
-            $option = $this->buildPaymentOption(self::METHOD_CARD, $params['cart']);
-            if ($option) {
-                $options[] = $option;
+        foreach (array_keys(self::METHOD_LABELS) as $method) {
+            if (!$this->isMethodEnabled($method) || !$this->hasMethodCredentials($method)) {
+                continue;
             }
-        }
 
-        if ($this->isMethodEnabled(self::METHOD_APM)) {
-            $option = $this->buildPaymentOption(self::METHOD_APM, $params['cart']);
+            $option = $this->buildPaymentOption($method, $params['cart']);
             if ($option) {
                 $options[] = $option;
             }
@@ -211,7 +232,7 @@ class Presta_Plugin extends PaymentModule
     {
         $path = $method === self::METHOD_CARD ? '/payment_page' : '/apm/payment';
 
-        return $this->getGatewayApiClient()->post($path, $payload);
+        return $this->getGatewayApiClient($method)->post($path, $payload);
     }
 
     public function normalizeGatewayResponse(array $body, $method)
@@ -244,19 +265,24 @@ class Presta_Plugin extends PaymentModule
         return $this->getTokenManager()->isValidCheckoutRequest($cartId, $secureKey, $method, $expires, $token, $nonce);
     }
 
-    public function generateSignedToken($purpose, array $parts)
+    public function generateSignedToken($purpose, array $parts, $method)
     {
-        return $this->getTokenManager()->generateSignedToken($purpose, $parts);
+        return $this->getTokenManager()->generateSignedToken($purpose, $parts, $method);
     }
 
-    public function buildSignedErrorMessageParams($message)
+    public function buildSignedErrorMessageParams($message, $method)
     {
-        return $this->getTokenManager()->buildSignedErrorMessageParams($message);
+        return $this->getTokenManager()->buildSignedErrorMessageParams($message, $method);
     }
 
-    public function isValidSignedErrorMessage($message, $expires, $token)
+    public function isValidSignedErrorMessage($message, $expires, $token, $method)
     {
-        return $this->getTokenManager()->isValidSignedErrorMessage($message, $expires, $token);
+        return $this->getTokenManager()->isValidSignedErrorMessage($message, $expires, $token, $method);
+    }
+
+    public function handleWebhook($rawBody, $signature)
+    {
+        return $this->getOrderManager()->handleWebhook($rawBody, $signature);
     }
 
     public function getNotifyUrl()
@@ -384,11 +410,28 @@ class Presta_Plugin extends PaymentModule
         return false;
     }
 
-    public function hasRequiredConfiguration()
+    public function getMethodCredentials($method)
     {
-        return $this->getProjectId() > 0
-            && $this->getApiKey() !== ''
-            && $this->getSignatureKey() !== ''
+        if (!array_key_exists($method, self::CREDENTIAL_KEYS)) {
+            return array('project_id' => 0, 'api_key' => '', 'signature_key' => '');
+        }
+
+        list($projectIdKey, $apiKeyKey, $signatureKeyKey) = self::CREDENTIAL_KEYS[$method];
+
+        return array(
+            'project_id' => (int) trim((string) Configuration::get($projectIdKey)),
+            'api_key' => trim((string) Configuration::get($apiKeyKey)),
+            'signature_key' => trim((string) Configuration::get($signatureKeyKey)),
+        );
+    }
+
+    public function hasMethodCredentials($method)
+    {
+        $credentials = $this->getMethodCredentials($method);
+
+        return $credentials['project_id'] > 0
+            && $credentials['api_key'] !== ''
+            && $credentials['signature_key'] !== ''
             && $this->getApiBaseUrl() !== '';
     }
 
@@ -401,21 +444,6 @@ class Presta_Plugin extends PaymentModule
         }
 
         return rtrim($baseUrl, '/');
-    }
-
-    public function getProjectId()
-    {
-        return (int) Configuration::get(self::CONFIG_PROJECT_ID);
-    }
-
-    public function getApiKey()
-    {
-        return trim((string) Configuration::get(self::CONFIG_API_KEY));
-    }
-
-    public function getSignatureKey()
-    {
-        return trim((string) Configuration::get(self::CONFIG_SIGNATURE_KEY));
     }
 
     public function isTestMode()
@@ -504,20 +532,21 @@ class Presta_Plugin extends PaymentModule
         return $this->getOrderManager()->createGatewayRefund($payment, $amountMinor, $reason);
     }
 
-    public function getGatewayApiClient()
+    public function getGatewayApiClient($method)
     {
-        if ($this->apiClient === null) {
-            $this->apiClient = new ApiClient(
+        if (!isset($this->apiClients[$method])) {
+            $credentials = $this->getMethodCredentials($method);
+            $this->apiClients[$method] = new ApiClient(
                 $this->getApiBaseUrl(),
-                $this->getApiKey(),
-                $this->getSignatureKey(),
+                $credentials['api_key'],
+                $credentials['signature_key'],
                 $this->isDebugMode(),
                 array($this, 'log'),
                 'ColibrixGatewayPrestaShop/' . self::VERSION
             );
         }
 
-        return $this->apiClient;
+        return $this->apiClients[$method];
     }
 
     public function toMinorUnitsAmount($amount, Currency $currency)
@@ -656,6 +685,9 @@ class Presta_Plugin extends PaymentModule
             && Configuration::updateValue(self::CONFIG_PROJECT_ID, '')
             && Configuration::updateValue(self::CONFIG_API_KEY, '')
             && Configuration::updateValue(self::CONFIG_SIGNATURE_KEY, '')
+            && Configuration::updateValue(self::CONFIG_APM_PROJECT_ID, '')
+            && Configuration::updateValue(self::CONFIG_APM_API_KEY, '')
+            && Configuration::updateValue(self::CONFIG_APM_SIGNATURE_KEY, '')
             && Configuration::updateValue(self::CONFIG_TEST_MODE, 0)
             && Configuration::updateValue(self::CONFIG_DEBUG_MODE, 0);
     }
@@ -672,6 +704,9 @@ class Presta_Plugin extends PaymentModule
             && Configuration::deleteByName(self::CONFIG_PROJECT_ID)
             && Configuration::deleteByName(self::CONFIG_API_KEY)
             && Configuration::deleteByName(self::CONFIG_SIGNATURE_KEY)
+            && Configuration::deleteByName(self::CONFIG_APM_PROJECT_ID)
+            && Configuration::deleteByName(self::CONFIG_APM_API_KEY)
+            && Configuration::deleteByName(self::CONFIG_APM_SIGNATURE_KEY)
             && Configuration::deleteByName(self::CONFIG_TEST_MODE)
             && Configuration::deleteByName(self::CONFIG_DEBUG_MODE);
     }
@@ -720,9 +755,10 @@ class Presta_Plugin extends PaymentModule
         $errors = array();
 
         $projectId = (int) Tools::getValue(self::CONFIG_PROJECT_ID);
+        $apmProjectId = (int) Tools::getValue(self::CONFIG_APM_PROJECT_ID);
         $apiBaseUrl = trim((string) Tools::getValue(self::CONFIG_API_BASE_URL));
 
-        if ($projectId < 0) {
+        if ($projectId < 0 || $apmProjectId < 0) {
             $errors[] = $this->l('Project ID must be a positive number.');
         }
 
@@ -742,12 +778,14 @@ class Presta_Plugin extends PaymentModule
         Configuration::updateValue(self::CONFIG_APM_DESCRIPTION, trim((string) Tools::getValue(self::CONFIG_APM_DESCRIPTION)));
         Configuration::updateValue(self::CONFIG_API_BASE_URL, $apiBaseUrl);
         Configuration::updateValue(self::CONFIG_PROJECT_ID, $projectId);
-        Configuration::updateValue(self::CONFIG_API_KEY, trim((string) Tools::getValue(self::CONFIG_API_KEY)));
-        Configuration::updateValue(self::CONFIG_SIGNATURE_KEY, trim((string) Tools::getValue(self::CONFIG_SIGNATURE_KEY)));
+        Configuration::updateValue(self::CONFIG_APM_PROJECT_ID, $apmProjectId);
+        foreach (array(self::CONFIG_API_KEY, self::CONFIG_SIGNATURE_KEY, self::CONFIG_APM_API_KEY, self::CONFIG_APM_SIGNATURE_KEY) as $key) {
+            Configuration::updateValue($key, $this->getPostedSecret($key));
+        }
         Configuration::updateValue(self::CONFIG_TEST_MODE, (int) Tools::getValue(self::CONFIG_TEST_MODE));
         Configuration::updateValue(self::CONFIG_DEBUG_MODE, (int) Tools::getValue(self::CONFIG_DEBUG_MODE));
 
-        $this->apiClient = null;
+        $this->apiClients = array();
         $this->payloadFactory = null;
         $this->tokenManager = null;
 
@@ -779,63 +817,10 @@ class Presta_Plugin extends PaymentModule
                     ),
                     'input' => array(
                         array(
-                            'type' => 'switch',
-                            'label' => $this->l('Enable card payment'),
-                            'name' => self::CONFIG_CARD_ENABLED,
-                            'is_bool' => true,
-                            'values' => $this->getBooleanChoices(),
-                        ),
-                        array(
-                            'type' => 'text',
-                            'label' => $this->l('Card title'),
-                            'name' => self::CONFIG_CARD_TITLE,
-                        ),
-                        array(
-                            'type' => 'textarea',
-                            'label' => $this->l('Card description'),
-                            'name' => self::CONFIG_CARD_DESCRIPTION,
-                            'autoload_rte' => false,
-                        ),
-                        array(
-                            'type' => 'switch',
-                            'label' => $this->l('Enable APM'),
-                            'name' => self::CONFIG_APM_ENABLED,
-                            'is_bool' => true,
-                            'values' => $this->getBooleanChoices(),
-                        ),
-                        array(
-                            'type' => 'text',
-                            'label' => $this->l('APM title'),
-                            'name' => self::CONFIG_APM_TITLE,
-                        ),
-                        array(
-                            'type' => 'textarea',
-                            'label' => $this->l('APM description'),
-                            'name' => self::CONFIG_APM_DESCRIPTION,
-                            'autoload_rte' => false,
-                        ),
-                        array(
                             'type' => 'text',
                             'label' => $this->l('API Base URL'),
                             'name' => self::CONFIG_API_BASE_URL,
                             'desc' => $this->l('Example: https://mapi.example.com'),
-                        ),
-                        array(
-                            'type' => 'text',
-                            'label' => $this->l('Project ID'),
-                            'name' => self::CONFIG_PROJECT_ID,
-                        ),
-                        array(
-                            'type' => 'password',
-                            'label' => $this->l('API Key'),
-                            'name' => self::CONFIG_API_KEY,
-                            'autocomplete' => false,
-                        ),
-                        array(
-                            'type' => 'password',
-                            'label' => $this->l('Signature Key'),
-                            'name' => self::CONFIG_SIGNATURE_KEY,
-                            'autocomplete' => false,
                         ),
                         array(
                             'type' => 'switch',
@@ -852,12 +837,80 @@ class Presta_Plugin extends PaymentModule
                             'values' => $this->getBooleanChoices(),
                         ),
                     ),
-                    'submit' => array(
-                        'title' => $this->l('Save'),
-                    ),
                 ),
             ),
+            $this->buildMethodForm(self::METHOD_CARD, $this->l('Card'), array($this->l('Enable card payment'), $this->l('Card title'), $this->l('Card description'))),
+            $this->buildMethodForm(self::METHOD_APM, $this->l('APM'), array($this->l('Enable APM'), $this->l('APM title'), $this->l('APM description'))),
         ));
+    }
+
+    protected function buildMethodForm($method, $legend, array $labels)
+    {
+        list($enabledKey, $titleKey, $descriptionKey) = self::METHOD_SETTING_KEYS[$method];
+        list($enabledLabel, $titleLabel, $descriptionLabel) = $labels;
+        list($projectIdKey, $apiKeyKey, $signatureKeyKey) = self::CREDENTIAL_KEYS[$method];
+
+        return array(
+            'form' => array(
+                'legend' => array(
+                    'title' => $legend,
+                    'icon' => 'icon-credit-card',
+                ),
+                'input' => array(
+                    array(
+                        'type' => 'switch',
+                        'label' => $enabledLabel,
+                        'name' => $enabledKey,
+                        'is_bool' => true,
+                        'values' => $this->getBooleanChoices(),
+                    ),
+                    array(
+                        'type' => 'text',
+                        'label' => $titleLabel,
+                        'name' => $titleKey,
+                    ),
+                    array(
+                        'type' => 'textarea',
+                        'label' => $descriptionLabel,
+                        'name' => $descriptionKey,
+                        'autoload_rte' => false,
+                    ),
+                    array(
+                        'type' => 'text',
+                        'label' => $this->l('Project ID'),
+                        'name' => $projectIdKey,
+                    ),
+                    $this->buildSecretInput($this->l('API Key'), $apiKeyKey),
+                    $this->buildSecretInput($this->l('Signature Key'), $signatureKeyKey),
+                ),
+                'submit' => array(
+                    'title' => $this->l('Save'),
+                ),
+            ),
+        );
+    }
+
+    protected function buildSecretInput($label, $key)
+    {
+        $value = trim((string) Configuration::get($key)) === '' ? '' : self::SECRET_MASK;
+
+        return array(
+            'type' => 'html',
+            'label' => $label,
+            'name' => $key,
+            'html_content' => sprintf(
+                '<input type="password" id="%1$s" name="%1$s" value="%2$s" class="form-control fixed-width-xxl" autocomplete="new-password">',
+                htmlspecialchars($key, ENT_QUOTES, 'UTF-8'),
+                $value
+            ),
+        );
+    }
+
+    protected function getPostedSecret($key)
+    {
+        $value = trim((string) Tools::getValue($key));
+
+        return $value === self::SECRET_MASK ? trim((string) Configuration::get($key)) : $value;
     }
 
     protected function getConfigFormValues()
@@ -871,8 +924,7 @@ class Presta_Plugin extends PaymentModule
             self::CONFIG_APM_DESCRIPTION => (string) Configuration::get(self::CONFIG_APM_DESCRIPTION),
             self::CONFIG_API_BASE_URL => (string) Configuration::get(self::CONFIG_API_BASE_URL),
             self::CONFIG_PROJECT_ID => (string) Configuration::get(self::CONFIG_PROJECT_ID),
-            self::CONFIG_API_KEY => (string) Configuration::get(self::CONFIG_API_KEY),
-            self::CONFIG_SIGNATURE_KEY => (string) Configuration::get(self::CONFIG_SIGNATURE_KEY),
+            self::CONFIG_APM_PROJECT_ID => (string) Configuration::get(self::CONFIG_APM_PROJECT_ID),
             self::CONFIG_TEST_MODE => (int) Configuration::get(self::CONFIG_TEST_MODE),
             self::CONFIG_DEBUG_MODE => (int) Configuration::get(self::CONFIG_DEBUG_MODE),
         );
